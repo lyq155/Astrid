@@ -5,15 +5,22 @@ echo ============================================
 echo   正在推送代码到 GitHub: lyq155/Astrid
 echo ============================================
 echo.
-git push -u origin main
+git push
+if %ERRORLEVEL%==0 goto ok
+echo.
+echo 首次推送被拒绝，刷新远端后重试...
+git fetch origin
+git push --force-with-lease
+if %ERRORLEVEL%==0 goto ok
+echo.
+echo 推送失败，请把窗口内容截图发给助手
+goto end
+:ok
 echo.
 echo ============================================
-if %ERRORLEVEL%==0 (
-   echo   推送成功！
-) else (
-   echo   推送失败，错误码 %ERRORLEVEL%
-)
+echo   推送成功！GitHub Actions 将自动更新数据
 echo ============================================
+:end
 echo.
 echo 按任意键关闭窗口...
 pause >nul
