@@ -524,6 +524,50 @@ function renderNews(d){
   const list=(d.news||[]).slice(0,20);
   $('newsList').innerHTML = list.length?list.map(n=>`<li><span class="nt">${n.time||''}</span><span class="nx">${n.text}</span><span class="src ${n.tag||''}">${n.tag||'全球'}</span></li>`).join(''):'<li><span class="skl">暂无资讯，等待实时抓取…</span></li>';
 }
+
+/* === 实时新闻（东财快讯 JSONP，不依赖 CI data.js）=== */
+function loadScript(src){
+  return new Promise((res,rej)=>{
+    const s=document.createElement('script');
+    s.src=src; s.onload=()=>{s.remove();res();}; s.onerror=()=>{s.remove();rej();};
+    document.head.appendChild(s);
+  });
+}
+let _newsFetching=false;
+async function fetchLiveNews(){
+  if(_newsFetching) return;
+  _newsFetching=true;
+  const channels=[['101','全球'],['102','A股'],['103','国际'],['104','股市']];
+  let all=[];
+  for(const [ch,tag] of channels){
+    try{
+      window.ajaxResult=undefined;
+      await loadScript(`https://newsapi.eastmoney.com/kuaixun/v1/getlist_${ch}_ajaxResult_10_1_.html`);
+      const d=window.ajaxResult;
+      if(d&&d.LivesList){
+        d.LivesList.forEach(it=>{
+          const txt=(it.title||it.digest||'').trim();
+          if(!txt)return;
+          const t=it.showtime||'';
+          const ts=String(t).slice(11,16);
+          all.push({time:ts,text:txt.slice(0,200),tag:tag});
+        });
+      }
+    }catch(e){}
+  }
+  try{ delete window.ajaxResult; }catch(e){ window.ajaxResult=undefined; }
+  if(!all.length){ _newsFetching=false; return; }
+  // 去重，合并快照里的华尔街见闻美股新闻
+  const seen=new Set();
+  all.forEach(n=>seen.add(n.text));
+  const merged=all.slice();
+  if(snap&&snap.news){
+    snap.news.forEach(n=>{ if(!seen.has(n.text)){seen.add(n.text);merged.push(n);} });
+  }
+  if(snap) snap.news=merged.slice(0,40);
+  if(snap) renderNews(snap);
+  _newsFetching=false;
+}
 function renderTemp(d){
   const t=d.temperature||50;
   $('tempChip').textContent='情绪温度 '+t+'°';
@@ -725,11 +769,23 @@ function switchTab(n){
   const allSrcs=(window.MARKET_DATA&&window.MARKET_DATA.sources)||['新华社','财联社','国际金融报','华尔街见闻','金十数据','Adler金融日报','同花顺'];
   $('footSrcs').innerHTML=allSrcs.map(s=>`<span>${s}</span>`).join('');
   $('srcChip').textContent='来源 '+(allSrcs.length)+'家';
-  $('updChip').textContent=updAt?('更新 '+updAt.slice(11,16)):'更新中';
+  // 快照新鲜度检测：超过 1 小时标橙提示
+  if(updAt){
+    $('updChip').textContent='快照 '+updAt.slice(11,16);
+    const ageMin=(Date.now()-new Date(updAt.replace(/-/g,'/')).getTime())/60000;
+    if(ageMin>60){
+      $('updChip').textContent='快照过期 '+updAt.slice(11,16)+' ·实时拉取中';
+      $('updChip').style.borderColor='rgba(245,166,35,.6)';
+      $('updChip').style.color='#f5a623';
+    }
+  }else{ $('updChip').textContent='更新中'; }
   loadEvents();
   if(snap){ renderAll(snap); $('liveTxt').textContent='快照已载入·刷新中'; }
   else { $('liveTxt').textContent='无快照·等待实时'; }
   liveRefresh().then(scheduleNext).catch(scheduleNext);
+  // 实时新闻：立即拉一次 + 每 5 分钟刷新（不依赖 CI）
+  fetchLiveNews();
+  setInterval(fetchLiveNews, 300000);
   setInterval(tickClock, 1000);
   tickClock();
   // Tab 导航绑定 + 恢复上次

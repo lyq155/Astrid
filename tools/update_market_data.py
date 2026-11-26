@@ -433,6 +433,26 @@ def fetch_jin10(limit=12):
         except Exception: continue
     return []
 
+def fetch_em_news(limit=30):
+    """东方财富快讯（7x24 实时，频道 101全球/102A股/103国际/104股市）"""
+    out = []
+    for ch, tag in [(101,"全球"),(102,"A股"),(103,"国际"),(104,"股市")]:
+        try:
+            u = f"https://newsapi.eastmoney.com/kuaixun/v1/getlist_{ch}_ajaxResult_{limit}_1_.html"
+            r = http(u, timeout=8)
+            if not r: continue
+            m = re.search(r"var ajaxResult=(\{.*\});?\s*$", r, re.S)
+            if not m: continue
+            d = json.loads(m.group(1))
+            for it in (d.get("LivesList") or []):
+                txt = (it.get("title") or it.get("digest") or "").strip()
+                if not txt: continue
+                t = it.get("showtime") or ""
+                ts = str(t)[11:16] if len(str(t))>=16 else ""
+                out.append({"time":ts,"text":txt[:200],"tag":tag,"uri":it.get("url_unique") or ""})
+        except Exception: continue
+    return out
+
 def fetch_cls(limit=12):
     for u in ["https://www.cls.cn/nodeapi/updateTelegraphList?app=CailianpressWeb&category=0&os=web&sv=8.4.6&rn=%d"%limit]:
         try:
@@ -483,12 +503,20 @@ def main():
     print("[6/8] 板块+火花线…"); bo = fetch_boards(); sp = fetch_spark()
     # 把美股个股火花线也并入（NVDA/ASML/MU/TSM/SK hynix板块龙头）
     print("[7/8] 资讯+板块计算…")
-    news = fetch_cls(12) + fetch_jin10(12) + fetch_wscn("global-channel", 18) + fetch_wscn("us-stock-channel", 10)
+    news = fetch_em_news(15) + fetch_cls(12) + fetch_jin10(12) + fetch_wscn("global-channel", 18) + fetch_wscn("us-stock-channel", 10)
     seen=set(); news2=[]
     for n in news:
         if n["text"] in seen: continue
         seen.add(n["text"]); news2.append(n)
-    news = news2[:30]
+    news = news2[:40]
+    # 更新 liveSources：实际抓到的资讯来源
+    live_news_srcs = []
+    for tag in ["全球","A股","国际","股市"]:
+        if any(n.get("tag")==tag for n in news): live_news_srcs.append("东方财富")
+        break
+    if any(n.get("tag")=="美股" for n in news): live_news_srcs.append("华尔街见闻")
+    if any(n.get("tag")=="财联社" for n in news): live_news_srcs.append("财联社")
+    if any(n.get("tag")=="金十" for n in news): live_news_srcs.append("金十数据")
     # 板块涨跌 + 信号 + 时段
     sectors = calc_sector_perf(us_st)
     signals = calc_signals(sectors, us_st)
@@ -519,12 +547,20 @@ def main():
         "funds": funds, "session": session,
     }
     # 实时接入的源 + 标注整合来源（与页面页脚一致）
-    live_src = ["华尔街见闻"]
-    for s in ["财联社","金十数据"]:
-        if any(n["tag"]==s.replace("数据","") for n in news): live_src.append(s)
+    live_src = []
+    if any(n.get("tag") in ["全球","A股","国际","股市"] for n in news): live_src.append("东方财富")
+    if any(n.get("tag")=="美股" for n in news): live_src.append("华尔街见闻")
+    if any(n.get("tag")=="财联社" for n in news): live_src.append("财联社")
+    if any(n.get("tag")=="金十" for n in news): live_src.append("金十数据")
+    if not live_src: live_src = ["华尔街见闻"]
+    live_all = ["东方财富","新浪财经","腾讯财经"] + live_src
+    # 去重保序
+    seen_s=set(); live_dedup=[]
+    for s in live_all:
+        if s not in seen_s: seen_s.add(s); live_dedup.append(s)
     payload = {"updatedAt": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                "sources": ["新华社","财联社","国际金融报","华尔街见闻","金十数据","Adler金融日报","同花顺"],
-               "liveSources": ["东方财富","新浪财经","腾讯财经"] + live_src,
+               "liveSources": live_dedup,
                "data": data}
     with open(OUT,"w",encoding="utf-8") as f:
         f.write("/* 盘前简报 · 自动生成 · "+payload["updatedAt"]+" */\nwindow.MARKET_DATA = "+json.dumps(payload, ensure_ascii=False)+";\n")
